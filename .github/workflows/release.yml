@@ -2,10 +2,7 @@ name: Release
 
 on:
   push:
-    branches: [main]
-    paths:
-      - Cargo.toml
-      - Cargo.lock
+    branches: [test/dry-run-2]
   workflow_dispatch:
 
 permissions:
@@ -280,6 +277,21 @@ jobs:
 
           plutil -lint "$app/Contents/Info.plist"
           codesign --force --sign - "$app"
+
+      - name: Dry run, check signatures and architectures
+        run: |
+          bad=0
+          for arch in arm64 x86_64; do for t in ffmpeg ffprobe ffplay; do
+            echo "== package $arch/$t"; lipo -archs "ffmpeg/$arch/$t"
+            codesign --verify --verbose=2 "ffmpeg/$arch/$t" || { echo "::warning::$arch/$t in the standalone package has no valid signature"; }
+            otool -L "ffmpeg/$arch/$t" | grep -vE '/usr/lib|/System|:$' && { echo "::error::$arch/$t links a non-system library"; bad=1; } || true
+          done; done
+          app=staging/Cutlet.app/Contents/MacOS
+          for t in cutlet ffmpeg ffprobe ffplay; do echo "== app $t"; lipo "$app/$t" -verify_arch arm64 x86_64 || bad=1; done
+          codesign --verify --deep --strict --verbose=2 staging/Cutlet.app || bad=1
+          "$app/ffmpeg" -hide_banner -version | head -3
+          bash packaging/ffmpeg/smoke.sh ffmpeg/x86_64 "/System/Library/Fonts/Supplemental/Arial.ttf" || echo "::warning::smoke test failed"
+          exit $bad
 
       - name: Package dmg
         run: |
